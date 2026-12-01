@@ -12,7 +12,6 @@ FROM alpine:3.19
 WORKDIR /app
 
 COPY --from=builder /app/bot /app/bot
-COPY --from=builder /app/data /app/data
 RUN mkdir -p /app/data
 
 ENV TELEGRAM_BOT_TOKEN=""
