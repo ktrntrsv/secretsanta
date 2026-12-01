@@ -2,7 +2,9 @@ package main
 
 import (
 	"log"
+	"net/http"
 	"os"
+	"time"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 
@@ -18,7 +20,8 @@ func main() {
 	}
 	configureLogging(token)
 
-	api, err := tgbotapi.NewBotAPI(token)
+	// Leave headroom above the 60-second Telegram long-poll timeout.
+	api, err := tgbotapi.NewBotAPIWithClient(token, tgbotapi.APIEndpoint, &http.Client{Timeout: 75 * time.Second})
 	if err != nil {
 		log.Fatalf("не удалось создать бота: %v", err)
 	}
@@ -37,14 +40,16 @@ func main() {
 	b := bot.New(api, gameState, "ktrntrsv")
 
 	_, err = api.Request(tgbotapi.NewSetMyCommands(
+		tgbotapi.BotCommand{Command: "start", Description: "Моя игра и следующий шаг"},
 		tgbotapi.BotCommand{Command: "join", Description: "Вступить в игру"},
-		tgbotapi.BotCommand{Command: "leave", Description: "Выйти (пока не начали)"},
-		tgbotapi.BotCommand{Command: "wishlist", Description: "Добавить вишлист"},
-		tgbotapi.BotCommand{Command: "editwishlist", Description: "Обновить вишлист"},
+		tgbotapi.BotCommand{Command: "leave", Description: "Выйти до старта (с подтверждением)"},
+		tgbotapi.BotCommand{Command: "wishlist", Description: "Написать пожелания для Санты"},
+		tgbotapi.BotCommand{Command: "editwishlist", Description: "Дополнить или заменить пожелания"},
 		tgbotapi.BotCommand{Command: "mywishlist", Description: "Посмотреть свой вишлист"},
 		tgbotapi.BotCommand{Command: "mygiftee", Description: "Узнать, кому даришь"},
-		tgbotapi.BotCommand{Command: "thankyou", Description: "Сказать спасибо своему Санте"},
-		tgbotapi.BotCommand{Command: "startgame", Description: "Запустить игру (только админ)"},
+		tgbotapi.BotCommand{Command: "thankyou", Description: "Подготовить благодарность Санте"},
+		tgbotapi.BotCommand{Command: "cancel", Description: "Отменить текущий ввод"},
+		tgbotapi.BotCommand{Command: "help", Description: "Правила и контакт организатора"},
 	))
 	if err != nil {
 		log.Printf("не удалось установить команды: %v", err)

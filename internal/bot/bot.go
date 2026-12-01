@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 
@@ -12,19 +13,37 @@ import (
 	"secret-santa/internal/models"
 )
 
-// Bot wires Telegram updates to game logic.
+type telegramAPI interface {
+	Send(tgbotapi.Chattable) (tgbotapi.Message, error)
+	GetUpdatesChan(tgbotapi.UpdateConfig) tgbotapi.UpdatesChannel
+}
+
+type retryState struct {
+	delay time.Duration
+	next  time.Time
+}
+
+// Bot wires Telegram updates to game logic. Its event loop serializes delivery attempts.
 type Bot struct {
-	api           *tgbotapi.BotAPI
-	game          *game.Game
-	adminUsername string
+	api               telegramAPI
+	game              *game.Game
+	adminUsername     string
+	adminUserID       int64
+	retries           map[uint64]retryState
+	now               func() time.Time
+	deliveryNotBefore time.Time
+	inputs            map[int64]pendingInput
 }
 
 // New constructs a Bot instance.
-func New(api *tgbotapi.BotAPI, g *game.Game, adminUsername string) *Bot {
+func New(api telegramAPI, g *game.Game, adminUsername string) *Bot {
 	return &Bot{
 		api:           api,
 		game:          g,
 		adminUsername: strings.TrimPrefix(adminUsername, "@"),
+		retries:       make(map[uint64]retryState),
+		now:           time.Now,
+		inputs:        make(map[int64]pendingInput),
 	}
 }
 
@@ -35,16 +54,22 @@ func (b *Bot) Run() error {
 
 	updates := b.api.GetUpdatesChan(u)
 
-	for update := range updates {
-		if update.Message == nil {
-			continue
-		}
-		if update.Message.IsCommand() {
-			b.handleCommand(update.Message)
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	b.deliverPending()
+	for {
+		select {
+		case update, ok := <-updates:
+			if !ok {
+				return nil
+			}
+			if update.Message != nil {
+				b.handleMessage(update.Message)
+			}
+		case <-ticker.C:
+			b.deliverPending()
 		}
 	}
-
-	return nil
 }
 
 func (b *Bot) handleCommand(msg *tgbotapi.Message) {
@@ -73,8 +98,16 @@ func (b *Bot) handleCommand(msg *tgbotapi.Message) {
 		b.handleThankYou(msg, args)
 	case "startgame":
 		b.handleStartGame(msg)
-	case "help", "start":
+	case "admin":
+		b.handleAdmin(msg)
+	case "budget":
+		b.handleBudget(msg, args)
+	case "help":
 		b.handleHelp(msg)
+	case "start":
+		b.handleHome(msg)
+	case "cancel":
+		b.cancelInput(msg)
 	default:
 		b.reply(msg.Chat.ID, msg.MessageID, "Не знаю такую команду, но я за любую движуху! Попробуй /help 😜")
 	}
@@ -89,8 +122,13 @@ func (b *Bot) handleHelp(msg *tgbotapi.Message) {
 		"/mywishlist — показываю твой список\n" +
 		"/mygiftee — расскажу, кому даришь (после старта)\n" +
 		"/thankyou текст — отправлю спасибо твоему Санте\n" +
-		fmt.Sprintf("/startgame — запускает только @%s\n", b.adminUsername) +
 		"Ждём тебя в нашей синэпсовой новогодней игре! 🎄"
+	text += "\n\nМожно пользоваться кнопками ниже. После /wishlist или /thankyou без текста я попрошу следующее сообщение. При редактировании вишлиста можно заменить текст или добавить пожелания. Благодарность отправляется только после предпросмотра и подтверждения.\n/cancel — отменить ввод\n/start — посмотреть статус игры"
+	text += "\n\n" + formatSettings(b.game.Settings())
+	text += fmt.Sprintf("\nОрганизатор — @%s.", b.adminUsername)
+	if b.isAdmin(msg) {
+		text += "\n/admin — экран организатора\n/budget — настроить бюджет\n/startgame — провести жеребьёвку или проверить рассылку"
+	}
 	b.reply(msg.Chat.ID, msg.MessageID, text)
 }
 
@@ -108,13 +146,21 @@ func (b *Bot) handleJoin(msg *tgbotapi.Message) {
 	case game.ErrAlreadyJoined:
 		b.reply(msg.Chat.ID, msg.MessageID, "Ты и так уже участвуешь — расслабься, Synapse тебя помнит 😎")
 	case game.ErrGameStarted:
-		b.reply(msg.Chat.ID, msg.MessageID, "Опоздал чутка: игра уже стартанула, набор закрыт 😜")
+		b.reply(msg.Chat.ID, msg.MessageID, "Чуть поздно: игра уже стартанула, набор закрыт 😜")
 	default:
 		b.reply(msg.Chat.ID, msg.MessageID, "Ой, что-то пошло не так. Позови хэндмейда 🤖")
 	}
 }
 
 func (b *Bot) handleLeave(msg *tgbotapi.Message) {
+	if b.game.IsStarted() || !b.game.IsParticipant(msg.From.ID) {
+		b.confirmLeave(msg)
+		return
+	}
+	b.beginInput(msg, "leave", "Выйти из игры? До жеребьёвки можно будет вернуться. Пока ничего не меняю — подтверди выход кнопкой ниже или нажми «↩️ Отмена».")
+}
+
+func (b *Bot) confirmLeave(msg *tgbotapi.Message) {
 	err := b.game.Leave(msg.From.ID)
 	switch err {
 	case nil:
@@ -129,27 +175,51 @@ func (b *Bot) handleLeave(msg *tgbotapi.Message) {
 }
 
 func (b *Bot) handleWishlist(msg *tgbotapi.Message, text string) {
-	if strings.TrimSpace(text) == "" {
-		b.reply(msg.Chat.ID, msg.MessageID, "Напиши свои хотелки после команды, например: /wishlist носки с оленями 🧦")
-		return
-	}
-
 	if !b.game.IsParticipant(msg.From.ID) {
-		b.reply(msg.Chat.ID, msg.MessageID, "Сначала залетай в игру через /join, а потом делись мечтами, синэпсовый волшебник 🎁")
+		b.reply(msg.Chat.ID, msg.MessageID, "Сначала залетай в игру через /join, а потом делись мечтами 🎁")
 		return
 	}
 
-	santaID, err := b.game.UpdateWishlist(msg.From.ID, text)
+	if strings.TrimSpace(text) == "" {
+		current, _ := b.game.GetWishlist(msg.From.ID)
+		if strings.TrimSpace(current) != "" {
+			b.beginInput(msg, "wishlist_mode", "Твой текущий вишлист:\n\n"+current+"\n\nХочешь заменить его целиком или добавить пожелания? Выбери действие ниже.")
+		} else {
+			b.beginInput(msg, "wishlist", "Напиши свои хотелки следующим сообщением, например: носки с оленями 🧦\n\nМожно добавить ссылки, размеры и то, что не стоит дарить. Для отмены — /cancel. Жду текст 15 минут.")
+		}
+		return
+	}
+	b.saveWishlist(msg, text, false)
+}
+
+func (b *Bot) saveWishlist(msg *tgbotapi.Message, text string, appendText bool) {
+	if strings.TrimSpace(text) == "" {
+		b.reply(msg.Chat.ID, msg.MessageID, "Пришли пожелания текстом или нажми «↩️ Отмена».")
+		return
+	}
+	var err error
+	if appendText {
+		_, err = b.game.AppendWishlist(msg.From.ID, text)
+	} else {
+		_, err = b.game.UpdateWishlist(msg.From.ID, text)
+	}
+
 	if err != nil {
 		b.reply(msg.Chat.ID, msg.MessageID, "Не смог сохранить вишлист, что-то сломалось 😢")
 		return
 	}
 
+	delete(b.inputs, msg.From.ID)
+
 	if b.game.IsStarted() {
-		b.reply(msg.Chat.ID, msg.MessageID, "Твой вишлист обновлён! Твой Санта теперь в курсе и уже потирает ручки 🎁🧑‍🎄")
-		if santaID != 0 {
-			b.notifySantaAboutWishlist(santaID, msg.From, text)
+		b.deliverPending()
+		for _, n := range b.game.PendingNotifications() {
+			if n.Kind == models.NotificationWishlist && n.GifteeID == msg.From.ID {
+				b.reply(msg.Chat.ID, msg.MessageID, "Вишлист сохранён ✅ Уведомление Санте пока не подтверждено — повторю отправку автоматически. Тебе ничего повторять не нужно.")
+				return
+			}
 		}
+		b.reply(msg.Chat.ID, msg.MessageID, "Твой вишлист обновлён! Твой Санта теперь в курсе и уже потирает ручки 🎁🧑‍🎄")
 		return
 	}
 
@@ -157,6 +227,10 @@ func (b *Bot) handleWishlist(msg *tgbotapi.Message, text string) {
 }
 
 func (b *Bot) handleMyWishlist(msg *tgbotapi.Message) {
+	if !b.game.IsParticipant(msg.From.ID) {
+		b.handleHome(msg)
+		return
+	}
 	text, ok := b.game.GetWishlist(msg.From.ID)
 	if !ok || strings.TrimSpace(text) == "" {
 		b.reply(msg.Chat.ID, msg.MessageID, "У тебя пока пусто. Добавь желания через /wishlist 🎁")
@@ -166,6 +240,10 @@ func (b *Bot) handleMyWishlist(msg *tgbotapi.Message) {
 }
 
 func (b *Bot) handleMyGiftee(msg *tgbotapi.Message) {
+	if !b.game.IsParticipant(msg.From.ID) {
+		b.handleHome(msg)
+		return
+	}
 	giftee, err := b.game.GetGiftee(msg.From.ID)
 	if err != nil {
 		if errors.Is(err, game.ErrGameNotStarted) {
@@ -179,101 +257,112 @@ func (b *Bot) handleMyGiftee(msg *tgbotapi.Message) {
 	name := displayName(giftee)
 	wishlist, ok := b.game.GetWishlist(giftee.UserID)
 	if !ok || strings.TrimSpace(wishlist) == "" {
-		b.reply(msg.Chat.ID, msg.MessageID, fmt.Sprintf("Ты даришь подарки для %s. Пока без вишлиста, пора подключить фантазию 🎁", name))
+		b.reply(msg.Chat.ID, msg.MessageID, fmt.Sprintf("Кому даришь подарок: %s 🎁\nВишлиста пока нет, пора подключить фантазию!", name))
 		return
 	}
 
-	b.reply(msg.Chat.ID, msg.MessageID, fmt.Sprintf("Ты даришь подарки для %s. Его вишлист:\n%s", name, wishlist))
+	b.reply(msg.Chat.ID, msg.MessageID, fmt.Sprintf("Кому даришь подарок: %s 🎁\nВишлист:\n%s", name, wishlist))
 }
 
-func (b *Bot) handleThankYou(msg *tgbotapi.Message, text string) {
-	if !b.game.IsStarted() {
-		b.reply(msg.Chat.ID, msg.MessageID, "Сначала сыграем, потом благодарим, синэпсовый волшебник 😉")
+// deliverPending retries persisted notifications, including those loaded on startup.
+// A send followed by a crash before acknowledgement may be delivered twice.
+func (b *Bot) deliverPending() {
+	if b.now().Before(b.deliveryNotBefore) {
 		return
 	}
-
-	if strings.TrimSpace(text) == "" {
-		b.reply(msg.Chat.ID, msg.MessageID, "Напиши, за что хочешь поблагодарить, в формате '/thankyou спасибо за свитер с оленями, он мне очень идет!' и я передам дальше 🙏")
-		return
+	pending := b.game.PendingNotifications()
+	active := make(map[uint64]bool, len(pending))
+	participants := b.game.Participants()
+	for _, n := range pending {
+		active[n.ID] = true
 	}
-
-	santaID, err := b.game.GetSanta(msg.From.ID)
-	if err != nil || santaID == 0 {
-		b.reply(msg.Chat.ID, msg.MessageID, "Не могу найти твоего Санту, что-то пошло не так 🤔")
-		return
-	}
-
-	from := displayName(models.Participant{
-		Username:  msg.From.UserName,
-		FirstName: msg.From.FirstName,
-	})
-	payload := fmt.Sprintf("Тебе привет от твоего подопечного %s:\n\"%s\"", from, text)
-
-	if _, err := b.api.Send(tgbotapi.NewMessage(santaID, payload)); err != nil {
-		log.Printf("cannot forward thankyou: %v", err)
-		b.reply(msg.Chat.ID, msg.MessageID, "Не смог доставить благодарность, попробуй позже 🙈")
-		return
-	}
-	b.reply(msg.Chat.ID, msg.MessageID, "Передал! Твой Санта теперь улыбается до ушей 😁")
-}
-
-func (b *Bot) handleStartGame(msg *tgbotapi.Message) {
-	if strings.TrimPrefix(msg.From.UserName, "@") != b.adminUsername {
-		b.reply(msg.Chat.ID, msg.MessageID, fmt.Sprintf("Только @%s может жать красную кнопку 🚦", b.adminUsername))
-		return
-	}
-
-	assignments, err := b.game.Start()
-	switch err {
-	case nil:
-		b.reply(msg.Chat.ID, msg.MessageID, "Поехали, Synapse! Рассылаю, кто кому дарит 🎄")
-	case game.ErrTooFewPlayers:
-		b.reply(msg.Chat.ID, msg.MessageID, "Нужно хотя бы двое игроков, чтобы обменяться магией 🎅🤶")
-		return
-	case game.ErrAlreadyStarted:
-		b.reply(msg.Chat.ID, msg.MessageID, "Уже запустились, назад пути нет ✨")
-		return
-	default:
-		b.reply(msg.Chat.ID, msg.MessageID, "Не получилось запустить игру, магические шестерёнки застряли 😢")
-		return
-	}
-
-	for santaID, gifteeID := range assignments {
-		giftee := b.game.Participants()[gifteeID]
-		name := displayName(giftee)
-		wishlist, ok := b.game.GetWishlist(gifteeID)
-		text := fmt.Sprintf("Ты тайный Санта для %s!\n", name)
-		if ok && strings.TrimSpace(wishlist) != "" {
-			text += fmt.Sprintf("Вот его вишлист:\n%s\n", wishlist)
-		} else {
-			text += "Вишлиста нет, пора проявить фантазию! 🧠🎁\n"
+	for _, n := range pending {
+		if b.now().Before(b.retries[n.ID].next) {
+			continue
 		}
-		text += "Тсс, это секрет! 🤫"
-
-		if _, err := b.api.Send(tgbotapi.NewMessage(santaID, text)); err != nil {
-			log.Printf("cannot notify santa %d: %v", santaID, err)
+		giftee := participants[n.GifteeID]
+		wishlist, _ := b.game.GetWishlist(n.GifteeID)
+		var text string
+		switch n.Kind {
+		case models.NotificationAssignment:
+			text = fmt.Sprintf("Кому даришь подарок: %s 🎁\n", displayName(giftee))
+			if strings.TrimSpace(wishlist) == "" {
+				text += "Вишлиста нет, пора проявить фантазию! 🧠🎁\n"
+			} else {
+				text += fmt.Sprintf("Вот вишлист:\n%s\n", wishlist)
+			}
+			text += "Тсс, это секрет! 🤫"
+		case models.NotificationWishlist:
+			text = fmt.Sprintf("Эй! Вишлист обновился 🎁\nКому даришь подарок: %s\nПожелания:\n%s", displayName(giftee), wishlist)
+		}
+		err := b.sendChunks(n.RecipientID, 0, text, true)
+		if err == nil {
+			err = b.game.AcknowledgeNotification(n)
+		}
+		if err != nil {
+			log.Printf("notification %d (%s) is still pending: %v", n.ID, n.Kind, err)
+			retry := b.retries[n.ID]
+			if retry.delay == 0 {
+				retry.delay = time.Minute
+			} else {
+				retry.delay *= 2
+			}
+			if retry.delay > time.Hour {
+				retry.delay = time.Hour
+			}
+			retry.next = b.now().Add(retry.delay)
+			var apiErr *tgbotapi.Error
+			rateLimited := errors.As(err, &apiErr) && (apiErr.Code == 429 || apiErr.RetryAfter > 0)
+			if rateLimited {
+				retry.next = b.now().Add(max(retry.delay, time.Duration(apiErr.RetryAfter)*time.Second))
+				b.deliveryNotBefore = retry.next
+			}
+			b.retries[n.ID] = retry
+			if rateLimited {
+				break
+			}
+			continue
+		}
+		delete(b.retries, n.ID)
+	}
+	for id := range b.retries {
+		if !active[id] {
+			delete(b.retries, id)
 		}
 	}
 }
 
-func (b *Bot) notifySantaAboutWishlist(santaID int64, from *tgbotapi.User, wishlist string) {
-	name := from.UserName
-	if name != "" {
-		name = "@" + name
-	} else {
-		name = from.FirstName
-	}
-
-	text := fmt.Sprintf("Эй! Твой подопечный %s обновил вишлист:\n%s", name, wishlist)
-	if _, err := b.api.Send(tgbotapi.NewMessage(santaID, text)); err != nil {
-		log.Printf("cannot notify santa: %v", err)
-	}
+// Small Unicode-safe chunks also handle long wishlists plus the notification header.
+func (b *Bot) sendText(chatID int64, text string) error {
+	return b.sendChunks(chatID, 0, text, false)
 }
 
-func (b *Bot) reply(chatID int64, replyTo int, text string) {
-	msg := tgbotapi.NewMessage(chatID, text)
-	msg.ReplyToMessageID = replyTo
-	b.api.Send(msg) //nolint:errcheck
+func (b *Bot) sendChunks(chatID int64, replyTo int, text string, withKeyboard bool) error {
+	runes := []rune(text)
+	const chunkSize = 1800
+	for len(runes) > 0 {
+		end := min(len(runes), chunkSize)
+		msg := tgbotapi.NewMessage(chatID, string(runes[:end]))
+		msg.ReplyToMessageID = replyTo
+		msg.AllowSendingWithoutReply = true
+		msg.DisableWebPagePreview = true
+		if withKeyboard && end == len(runes) {
+			msg.ReplyMarkup = b.keyboard(chatID)
+		}
+		if _, err := b.api.Send(msg); err != nil {
+			return err
+		}
+		runes = runes[end:]
+	}
+	return nil
+}
+
+func (b *Bot) reply(chatID int64, replyTo int, text string) error {
+	err := b.sendChunks(chatID, replyTo, text, true)
+	if err != nil {
+		log.Printf("cannot send command reply: %v", err)
+	}
+	return err
 }
 
 func displayName(p models.Participant) string {
@@ -283,5 +372,5 @@ func displayName(p models.Participant) string {
 	if p.FirstName != "" {
 		return p.FirstName
 	}
-	return "таинственный герой"
+	return "кто-то из Synapse"
 }
