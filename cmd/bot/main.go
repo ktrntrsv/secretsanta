@@ -16,6 +16,7 @@ func main() {
 	if token == "" {
 		log.Fatal("TELEGRAM_BOT_TOKEN не задан")
 	}
+	configureLogging(token)
 
 	api, err := tgbotapi.NewBotAPI(token)
 	if err != nil {
