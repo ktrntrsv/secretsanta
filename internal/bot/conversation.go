@@ -16,7 +16,8 @@ const (
 	buttonMyWishlist      = "📝 Мой вишлист"
 	buttonGiftee          = "🎅 Кому дарю?"
 	buttonThankYou        = "💌 Спасибо Санте"
-	buttonStatus          = "🏠 Моя игра"
+	buttonStatus          = "🏠 Статус по игре"
+	buttonStatusLegacy    = "🏠 Моя игра"
 	buttonHelp            = "❓ Помощь"
 	buttonLeave           = "🚪 Выйти из игры"
 	buttonConfirmLeave    = "Да, выйти из игры"
@@ -70,7 +71,7 @@ func (b *Bot) handleMessage(msg *tgbotapi.Message) {
 		b.cancelInput(msg)
 		return
 	case buttonJoin, buttonWriteWishlist, buttonEditWishlist, buttonMyWishlist, buttonGiftee,
-		buttonThankYou, buttonStatus, buttonHelp, buttonLeave, buttonAdmin,
+		buttonThankYou, buttonStatus, buttonStatusLegacy, buttonHelp, buttonLeave, buttonAdmin,
 		buttonBudget, buttonStartGame:
 		delete(b.inputs, userID)
 		switch text {
@@ -84,7 +85,7 @@ func (b *Bot) handleMessage(msg *tgbotapi.Message) {
 			b.handleMyGiftee(msg)
 		case buttonThankYou:
 			b.handleThankYou(msg, "")
-		case buttonStatus:
+		case buttonStatus, buttonStatusLegacy:
 			b.handleHome(msg)
 		case buttonHelp:
 			b.handleHelp(msg)

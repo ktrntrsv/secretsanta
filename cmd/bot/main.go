@@ -39,7 +39,7 @@ func main() {
 	b := bot.New(api, gameState, "ktrntrsv")
 
 	_, err = api.Request(tgbotapi.NewSetMyCommands(
-		tgbotapi.BotCommand{Command: "start", Description: "Моя игра и следующий шаг"},
+		tgbotapi.BotCommand{Command: "start", Description: "Статус по игре и следующий шаг"},
 		tgbotapi.BotCommand{Command: "join", Description: "Вступить в игру"},
 		tgbotapi.BotCommand{Command: "leave", Description: "Выйти до старта (с подтверждением)"},
 		tgbotapi.BotCommand{Command: "wishlist", Description: "Написать пожелания для Санты"},
