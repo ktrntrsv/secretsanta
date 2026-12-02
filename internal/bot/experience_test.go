@@ -34,7 +34,7 @@ func TestAdminSettingsAndHomeAfterRestart(t *testing.T) {
 	recovered := New(api, restarted, "admin")
 	recovered.handleMessage(chatMessage(1, "/start"))
 	text := lastText(api)
-	if !strings.Contains(text, "до 2000 ₽") || !strings.Contains(text, "в удобное время") || strings.Contains(text, "Дата обмена") || strings.Contains(text, "Привет") {
+	if !strings.Contains(text, "до 2000 ₽") || !strings.Contains(text, "в любое удобное время, желательно до нового года") || strings.Contains(text, "Дата обмена") || strings.Contains(text, "Привет") {
 		t.Fatalf("home did not show compact persisted status: %s", text)
 	}
 	recovered.handleMessage(adminMessage("/budget -"))

@@ -35,7 +35,7 @@ func formatSettings(settings models.GameSettings) string {
 	if budget == "" {
 		budget = "пока не указан"
 	}
-	return "💰 Бюджет: " + budget + "\n🎁 Дарить подарок можно в удобное время."
+	return "💰 Бюджет: " + budget + "\n🎁 Подарить подарок можно будет в любое удобное время, желательно до нового года. Пожалуйста, обратите внимание на то, что некоторые коллеги уходят в отпуск в середине-конце декабря 💝"
 }
 
 func (b *Bot) handleAdmin(msg *tgbotapi.Message) {
