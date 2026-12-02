@@ -142,7 +142,13 @@ func (b *Bot) handleJoin(msg *tgbotapi.Message) {
 	err := b.game.Join(p)
 	switch err {
 	case nil:
-		b.reply(msg.Chat.ID, msg.MessageID, "Ура! Ты в игре 🎄✨ Добро пожаловать в синэпсовую тусовку тайных волшебников!")
+		text := "Ура! Ты в игре 🎄✨ Добро пожаловать в синэпсовую тусовку тайных волшебников!"
+		if wishlist, _ := b.game.GetWishlist(msg.From.ID); strings.TrimSpace(wishlist) == "" {
+			text += "\n\nТеперь добавь вишлист, чтобы твоему Санте было проще выбрать подарок. Нажми «✏️ Написать вишлист» и расскажи о своих пожеланиях 🎁"
+		} else {
+			text += "\n\nТвой вишлист уже сохранён. Если пожелания изменились, нажми «✏️ Изменить вишлист» 🎁"
+		}
+		b.reply(msg.Chat.ID, msg.MessageID, text)
 	case game.ErrAlreadyJoined:
 		b.reply(msg.Chat.ID, msg.MessageID, "Ты и так уже участвуешь — расслабься, Synapse тебя помнит 😎")
 	case game.ErrGameStarted:
