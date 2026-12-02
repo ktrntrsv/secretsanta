@@ -3,7 +3,6 @@ package main
 import (
 	"log"
 	"net/http"
-	"os"
 	"time"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
@@ -14,7 +13,7 @@ import (
 )
 
 func main() {
-	token := os.Getenv("TELEGRAM_BOT_TOKEN")
+	token := configuredToken()
 	if token == "" {
 		log.Fatal("TELEGRAM_BOT_TOKEN не задан")
 	}
