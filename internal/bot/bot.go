@@ -116,7 +116,6 @@ func (b *Bot) handleCommand(msg *tgbotapi.Message) {
 func (b *Bot) handleHelp(msg *tgbotapi.Message) {
 	text := "Привет, Synapse-команда! Я ваш Тайный Санта-бот, заряженный весельем. Вот что умею:\n" +
 		"/join — влетаешь в игру\n" +
-		"/leave — тихо уходишь (пока не начали)\n" +
 		"/wishlist текст — делишься желаниями\n" +
 		"/editwishlist текст — обновляешь хотелки\n" +
 		"/mywishlist — показываю твой список\n" +

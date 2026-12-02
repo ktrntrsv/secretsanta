@@ -41,7 +41,6 @@ func main() {
 	_, err = api.Request(tgbotapi.NewSetMyCommands(
 		tgbotapi.BotCommand{Command: "start", Description: "Статус по игре и следующий шаг"},
 		tgbotapi.BotCommand{Command: "join", Description: "Вступить в игру"},
-		tgbotapi.BotCommand{Command: "leave", Description: "Выйти до старта (с подтверждением)"},
 		tgbotapi.BotCommand{Command: "wishlist", Description: "Написать пожелания для Санты"},
 		tgbotapi.BotCommand{Command: "editwishlist", Description: "Дополнить или заменить пожелания"},
 		tgbotapi.BotCommand{Command: "mywishlist", Description: "Посмотреть свой вишлист"},

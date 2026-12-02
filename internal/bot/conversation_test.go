@@ -37,14 +37,14 @@ func TestKeyboardMatchesGameStage(t *testing.T) {
 		t.Fatal("new user menu must offer joining before editing")
 	}
 	menu := b.keyboard(1)
-	if !hasButton(menu, buttonLeave) || !hasButton(menu, buttonWriteWishlist) || hasButton(menu, buttonThankYou) {
+	if hasButton(menu, "🚪 Выйти из игры") || !hasButton(menu, buttonWriteWishlist) || hasButton(menu, buttonThankYou) {
 		t.Fatal("wrong menu before start")
 	}
 	if _, err := b.game.Start(); err != nil {
 		t.Fatal(err)
 	}
 	menu = b.keyboard(1)
-	if hasButton(menu, buttonLeave) || !hasButton(menu, buttonGiftee) || !hasButton(menu, buttonThankYou) {
+	if hasButton(menu, "🚪 Выйти из игры") || !hasButton(menu, buttonGiftee) || !hasButton(menu, buttonThankYou) {
 		t.Fatal("wrong menu after start")
 	}
 	if hasButton(b.keyboard(99), buttonJoin) {
@@ -114,7 +114,7 @@ func TestExpiredInputExplainsHowToRestartWithoutApplyingMessage(t *testing.T) {
 		{"thankyou", "Спасибо!", buttonThankYou},
 		{"thankyou_edit", "Новый текст", buttonThankYou},
 		{"thankyou_confirm", buttonSendThankYou, buttonThankYou},
-		{"leave", buttonConfirmLeave, buttonLeave},
+		{"leave", buttonConfirmLeave, "/leave"},
 		{"budget", "5000 ₽", buttonBudget},
 		{"startgame_confirm", buttonConfirmStart, buttonStartGame},
 	} {
@@ -186,13 +186,13 @@ func TestLeaveRequiresConfirmationAndRechecksStartedGame(t *testing.T) {
 	if !b.game.IsParticipant(1) {
 		t.Fatal("stale confirmation removed participant")
 	}
-	b.handleMessage(chatMessage(1, buttonLeave))
+	b.handleMessage(chatMessage(1, "/leave"))
 	b.handleMessage(chatMessage(1, buttonConfirmLeave))
 	if b.game.IsParticipant(1) {
 		t.Fatal("confirmed leave did not remove participant")
 	}
 	b.handleMessage(chatMessage(1, buttonJoin))
-	b.handleMessage(chatMessage(1, buttonLeave))
+	b.handleMessage(chatMessage(1, "/leave"))
 	if _, err := b.game.Start(); err != nil {
 		t.Fatal(err)
 	}

@@ -19,7 +19,6 @@ const (
 	buttonStatus          = "🏠 Статус по игре"
 	buttonStatusLegacy    = "🏠 Моя игра"
 	buttonHelp            = "❓ Помощь"
-	buttonLeave           = "🚪 Выйти из игры"
 	buttonConfirmLeave    = "Да, выйти из игры"
 	buttonCancel          = "↩️ Отмена"
 	buttonReplaceWishlist = "Заменить целиком"
@@ -71,7 +70,7 @@ func (b *Bot) handleMessage(msg *tgbotapi.Message) {
 		b.cancelInput(msg)
 		return
 	case buttonJoin, buttonWriteWishlist, buttonEditWishlist, buttonMyWishlist, buttonGiftee,
-		buttonThankYou, buttonStatus, buttonStatusLegacy, buttonHelp, buttonLeave, buttonAdmin,
+		buttonThankYou, buttonStatus, buttonStatusLegacy, buttonHelp, buttonAdmin,
 		buttonBudget, buttonStartGame:
 		delete(b.inputs, userID)
 		switch text {
@@ -89,8 +88,6 @@ func (b *Bot) handleMessage(msg *tgbotapi.Message) {
 			b.handleHome(msg)
 		case buttonHelp:
 			b.handleHelp(msg)
-		case buttonLeave:
-			b.handleLeave(msg)
 		case buttonAdmin:
 			b.handleAdmin(msg)
 		case buttonBudget:
@@ -169,7 +166,7 @@ func (b *Bot) expiredInputMessage(userID int64, action string) string {
 	case "thankyou", "thankyou_edit", "thankyou_confirm":
 		return prefix + "Нажми «💌 Спасибо Санте» и отправь текст заново — сначала покажу предпросмотр."
 	case "leave":
-		return prefix + "Участие сохраняется. Если хочешь выйти, нажми «🚪 Выйти из игры» заново."
+		return prefix + "Участие сохраняется. Если хочешь выйти, введи /leave заново."
 	case "budget":
 		return prefix + "Бюджет не изменился. Открой «⚙️ Организатор» → «💰 Настроить бюджет» заново."
 	case "startgame_confirm":
@@ -242,8 +239,6 @@ func (b *Bot) keyboard(userID int64) tgbotapi.ReplyKeyboardMarkup {
 		rows = append(rows, row(wishlistButton, buttonMyWishlist))
 		if b.game.IsStarted() {
 			rows = append(rows, row(buttonGiftee, buttonThankYou))
-		} else {
-			rows = append(rows, row(buttonLeave))
 		}
 	} else if !b.game.IsStarted() {
 		rows = append(rows, row(buttonJoin))
