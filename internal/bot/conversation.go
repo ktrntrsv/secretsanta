@@ -250,7 +250,7 @@ func (b *Bot) keyboard(userID int64) tgbotapi.ReplyKeyboardMarkup {
 	if userID == b.adminUserID {
 		rows = append(rows, row(buttonAdmin))
 	}
-	rows = append(rows, row(buttonStatus, buttonHelp))
+	rows = append(rows, row(buttonStatus))
 	return tgbotapi.NewReplyKeyboard(rows...)
 }
 
